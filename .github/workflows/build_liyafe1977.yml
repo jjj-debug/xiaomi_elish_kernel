@@ -1,46 +1,92 @@
-name: Build Kernel liyafe1977
-run-name: Build Kernel with SukiSU Ultra KPM SUSFS
+name: Xiaomi 10S KernelSU-Next
+
+run-name: Build Xiaomi 10S thyme KernelSU-Next
+
 on:
   workflow_dispatch:
-    inputs:
-      roota:
-        description: '是否需要ksu（不需要留空即可）'
-        required: false
-        type: string
-      phonea:
-        description: '输入机型代号（如小米10 umi）'
-        required: false
-        type: string
+
+permissions:
+  contents: read
+
 jobs:
-  build_job:
+  build:
     runs-on: ubuntu-22.04
-    env:
-      CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
-      CCACHE_NOHASHDIR: "true"
-      CCACHE_HARDLINK: "true"
-      CI: "false"
+    timeout-minutes: 120
+
     steps:
-
-      - name: 1.拉取编译链
+      - name: 1. 安装编译环境
         run: |
-          mkdir $GITHUB_WORKSPACE/proton-clang
-          cd proton-clang
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git curl wget \
+            bison flex zip unzip bc cpio \
+            libssl-dev ccache python-is-python3 \
+            libelf-dev libncurses-dev \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi
+
+      - name: 2. 下载编译工具链
+        run: |
+          mkdir -p "$HOME/proton-clang"
+          cd "$HOME/proton-clang"
+
           wget https://github.com/kdrag0n/proton-clang/archive/refs/tags/20210522.zip
-          unzip 20210522.zip
-          cd ..
-          sudo apt install build-essential git curl wget bison flex zip bc cpio libssl-dev ccache python-is-python3
 
-      - name: 2.拉取并编译
+          unzip -q 20210522.zip
+
+          echo "$HOME/proton-clang/proton-clang-20210522/bin" >> "$GITHUB_PATH"
+
+      - name: 3. 下载内核源码
         run: |
-          mkdir $GITHUB_WORKSPACE/kernel_workspace
-          cd $GITHUB_WORKSPACE/kernel_workspace
-          git clone https://github.com/clcwpwqi/kernel_865_mod -b android15-lineage22-mod --depth=1 android_kernel
-          cd android_kernel
-          bash build-action.sh ${{ inputs.phonea }} ${{ inputs.roota}}
+          git clone --depth=1 \
+            --branch android15-lineage22-mod-next \
+            https://github.com/mtkpapa/kernel_xiaomi_sm8250_mod.git \
+            kernel
 
-      - name: 3.上传刷机包
+          cd kernel
+          git rev-parse HEAD
+          clang --version
+
+      - name: 4. 检查小米10S适配
+        run: |
+          cd kernel
+
+          test -f arch/arm64/configs/thyme_defconfig
+          test -f build.sh
+
+          echo "Xiaomi 10S thyme configuration found"
+
+          grep -n 'KernelSU-Next' build.sh
+
+      - name: 5. 修改输出目录
+        run: |
+          cd kernel
+
+          mkdir -p "$GITHUB_WORKSPACE/output"
+
+          sed -i 's|^KOUT_PATH=.*|KOUT_PATH="$GITHUB_WORKSPACE/output/"|' build.sh
+
+          grep '^KOUT_PATH=' build.sh
+
+      - name: 6. 编译小米10S内核
+        run: |
+          cd kernel
+          bash build.sh thyme ksu
+
+      - name: 7. 检查编译成品
+        run: |
+          cd output
+          ls -lh
+          for file in *thyme*KernelSU-Next*.zip; do
+            test -f "$file"
+            unzip -t "$file"
+            sha256sum "$file"
+          done
+
+      - name: 8. 上传内核卡刷包
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.phonea }}-${{ inputs.roota }}-kernel-AnyKernel3
-          path: kernel_workspace/android_kernel/anykernel/*
-          retention-days: 3
+          name: Xiaomi10S-thyme-KernelSU-Next
+          path: output/*thyme*KernelSU-Next*.zip
+          if-no-files-found: error
+          retention-days: 7
